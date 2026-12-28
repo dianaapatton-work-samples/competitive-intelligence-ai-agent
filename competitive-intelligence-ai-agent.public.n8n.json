@@ -1,0 +1,607 @@
+{
+  "name": "Marketplace Radar | AI Competitive Intelligence Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        144,
+        144
+      ],
+      "id": "95323d82-48cd-4bc7-9bf3-883442d627fe",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "const brands = $(\"Detect Assortment Changes\")\n  .all()\n  .map(item => item.json);\n\nconst added = brands.filter(\n  b => b.change_type === \"Added\"\n);\n\nconst removed = brands.filter(\n  b => b.change_type === \"Removed\"\n);\n\nconst reactivated = brands.filter(\n  b => b.change_type === \"Reactivated\"\n);\n\nconst active = brands.filter(\n  b => b.status === \"Active\"\n);\n\nconst baseline = brands.some(\n  b => b.change_type === \"Baseline\"\n);\n\nreturn [{\n  json: {\n    date: $now.toISODate(),\n    competitor: \"Zola\",\n    total_brands: active.length,\n    added: added.length,\n    removed: removed.length,\n    reactivated: reactivated.length,\n    net_growth: added.length +\n      reactivated.length - removed.length,\n    new_brand_names: added.map(\n      b => b.brand_name\n    ).join(\", \"),\n    removed_brand_names: removed.map(\n      b => b.brand_name\n    ).join(\", \"),\n    reactivated_brand_names: reactivated.map(\n      b => b.brand_name\n    ).join(\", \"),\n    report_type: baseline\n      ? \"Initial Baseline\"\n      : \"Weekly Update\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1488,
+        144
+      ],
+      "id": "37636554-f397-4a0a-a729-7da4bc3b6289",
+      "name": "Generate Weekly Summary"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Weekly Summary",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "date": "={{ $json.date }}",
+            "total_brands": "={{ $json.total_brands }}",
+            "added": "={{ $json.added }}",
+            "removed": "={{ $json.removed }}",
+            "net_growth": "={{ $json.net_growth }}"
+          },
+          "matchingColumns": [
+            "date"
+          ],
+          "schema": [
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "total_brands",
+              "displayName": "total_brands",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "added",
+              "displayName": "added",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "removed",
+              "displayName": "removed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "net_growth",
+              "displayName": "net_growth",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1712,
+        144
+      ],
+      "id": "e3ffd5be-30f0-488d-b1ae-0e4186bd8b7b",
+      "name": "Save Weekly Summary"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v2/scrape",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"url\": \"https://www.zola.com/shop/brands\",\n  \"formats\": [\"markdown\"],\n  \"onlyMainContent\": true\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        368,
+        144
+      ],
+      "id": "9cd4abeb-c9c7-4ec4-a36c-807ad9812c35",
+      "name": "Scrape Competitor Website"
+    },
+    {
+      "parameters": {
+        "jsCode": "const markdown = $input.first().json.data?.markdown;\n\nif (!markdown) {\n  throw new Error(\"No Markdown received from Firecrawl.\");\n}\n\nconst regex = /^[ \\t]*-\\s+\\[([^\\]\\r\\n]+)\\]\\((https:\\/\\/www\\.zola\\.com\\/shop\\/brand\\/[^)\\s]+)\\)/gm;\n\nconst brands = new Map();\n\nfor (const match of markdown.matchAll(regex)) {\n  const brandName = match[1].trim();\n  const brandUrl = match[2];\n\n  brands.set(brandUrl, {\n    brand_name: brandName,\n    brand_url: brandUrl,\n    competitor: \"Zola\",\n    date_scraped: $now.toISODate()\n  });\n}\n\nif (brands.size < 700) {\n  throw new Error(\"Possible incomplete scrape. Review before continuing.\");\n}\n\nreturn Array.from(brands.values()).map(brand => ({\n  json: brand\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        592,
+        144
+      ],
+      "id": "664025ef-014c-4979-981d-9aa50013e2e2",
+      "name": "Extract Brand Directory"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Brand Database",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        816,
+        144
+      ],
+      "id": "0e67a311-b327-4efc-ac18-76d195838e89",
+      "name": "Retrieve Historical Brand Data",
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const current = $(\"Extract Brand Directory\")\n  .all()\n  .map(item => item.json);\n\nconst historical = $input.all()\n  .map(item => item.json)\n  .filter(brand => brand.brand_url);\n\nconst today = $now.toISODate();\n\nconst normalize = url =>\n  String(url).trim().toLowerCase().replace(/\\/$/, \"\");\n\nconst previous = new Map(\n  historical.map(brand => [\n    normalize(brand.brand_url), brand\n  ])\n);\n\nconst currentUrls = new Set(\n  current.map(brand => normalize(brand.brand_url))\n);\n\nconst isBaseline = historical.length === 0;\n\nconst previouslyActive = historical.filter(\n  brand => brand.status !== \"Removed\"\n);\n\nif (\n  !isBaseline &&\n  current.length < previouslyActive.length * 0.85\n) {\n  throw new Error(\n    \"Possible incomplete scrape. Database unchanged.\"\n  );\n}\n\nconst results = [];\n\nfor (const brand of current) {\n  const old = previous.get(\n    normalize(brand.brand_url)\n  );\n\n  let changeType = \"Existing\";\n\n  if (isBaseline) {\n    changeType = \"Baseline\";\n  } else if (!old) {\n    changeType = \"Added\";\n  } else if (old.status === \"Removed\") {\n    changeType = \"Reactivated\";\n  }\n\n  results.push({\n    brand_name: brand.brand_name,\n    brand_url: brand.brand_url,\n    competitor: \"Zola\",\n    first_seen: old?.first_seen || today,\n    last_seen: today,\n    status: \"Active\",\n    change_type: changeType,\n    date: today\n  });\n}\n\nfor (const old of historical) {\n  if (\n    !currentUrls.has(normalize(old.brand_url)) &&\n    old.status !== \"Removed\"\n  ) {\n    results.push({\n      brand_name: old.brand_name,\n      brand_url: old.brand_url,\n      competitor: \"Zola\",\n      first_seen: old.first_seen,\n      last_seen: old.last_seen,\n      status: \"Removed\",\n      change_type: \"Removed\",\n      date: today\n    });\n  }\n}\n\nreturn results.map(brand => ({\n  json: brand\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        144
+      ],
+      "id": "9e0c92e2-d813-4404-bb22-d5a4dfc24758",
+      "name": "Detect Assortment Changes"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Brand Database",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "brand_url": "={{ $json.brand_url }}",
+            "brand_name": "={{ $json.brand_url }}",
+            "competitor": "={{ $json.competitor }}",
+            "first_seen": "={{ $json.first_seen }}",
+            "last_seen": "={{ $json.last_seen }}",
+            "status": "={{ $json.status }}"
+          },
+          "matchingColumns": [
+            "brand_url"
+          ],
+          "schema": [
+            {
+              "id": "brand_name",
+              "displayName": "brand_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brand_url",
+              "displayName": "brand_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "competitor",
+              "displayName": "competitor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "first_seen",
+              "displayName": "first_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1248,
+        144
+      ],
+      "id": "67f3e477-b14c-421d-82e1-a04b1a701660",
+      "name": "Update Brand Database",
+      "executeOnce": false,
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-5.4-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-5.4-MINI",
+          "cachedResultUrl": ""
+        },
+        "responses": {
+          "values": [
+            {
+              "content": "=You are a senior competitive intelligence analyst specializing in e-commerce, marketplaces, wedding registries, assortment strategy, and brand partnerships.\n\nGenerate a weekly competitive intelligence report for Registry Radar.\n\nUse the following scraped competitor data:\n\nCompetitor: Zola\nReport date: {{ $(\"Generate Weekly Summary\").first().json.date }}\nReport type: {{ $(\"Generate Weekly Summary\").first().json.report_type }}\nTotal active brands: {{ $(\"Generate Weekly Summary\").first().json.total_brands }}\nNew brands: {{ $(\"Generate Weekly Summary\").first().json.added }}\nRemoved brands: {{ $(\"Generate Weekly Summary\").first().json.removed }}\nReactivated brands: {{ $(\"Generate Weekly Summary\").first().json.reactivated }}\nNet growth: {{ $(\"Generate Weekly Summary\").first().json.net_growth }}\n\nNew brand names:\n{{ $(\"Generate Weekly Summary\").first().json.new_brand_names }}\n\nRemoved brand names:\n{{ $(\"Generate Weekly Summary\").first().json.removed_brand_names }}\n\nReactivated brand names:\n{{ $(\"Generate Weekly Summary\").first().json.reactivated_brand_names }}\n\nStructure the report using these sections:\n\n1. Executive Summary\n2. Assortment Performance\n3. New Brand Additions\n4. Removed and Reactivated Brands\n5. Potential Strategic Implications\n6. Recommended Areas to Investigate\n\nKeep the report concise, professional, and actionable.\n\nDo not invent facts, brand categories, revenue figures, or partnerships. Clearly distinguish observed changes from strategic hypotheses.\n\nIf no changes occurred, state that clearly.\n\nIf this is the initial baseline, explain that future reports will measure changes against this baseline.\n\nReturn the report in clean HTML using headings, paragraphs, and bullet points suitable for an email."
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.3,
+      "position": [
+        1872,
+        144
+      ],
+      "id": "1309aed5-b411-4deb-b999-d511ee42fb76",
+      "name": "AI Competitive Intelligence"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "AI Insights",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "date": "={{ $now.toISODate() }}",
+            "competitor": "Zola",
+            "report": "={{ $json.output[0].content[0].text }}"
+          },
+          "matchingColumns": [
+            "date"
+          ],
+          "schema": [
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "competitor",
+              "displayName": "competitor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "report",
+              "displayName": "report",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2160,
+        144
+      ],
+      "id": "c3cc0c15-085a-44f0-8209-c414213f86f1",
+      "name": "Save AI Insights"
+    },
+    {
+      "parameters": {
+        "jsCode": "const brands = $input.all().map(item => item.json);\n\nconst changes = brands.filter(brand =>\n  [\"Added\", \"Removed\", \"Reactivated\"]\n    .includes(brand.change_type)\n);\n\nreturn changes.map(brand => ({\n  json: {\n    date: brand.date,\n    brand_name: brand.brand_name,\n    brand_url: brand.brand_url,\n    change_type: brand.change_type\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        336
+      ],
+      "id": "4ea3f94f-4442-4ee1-ad73-a076b6205a9f",
+      "name": "Filter Brand Changes"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Weekly Changes",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "date": "={{ $json.date }}",
+            "brand_name": "={{ $json.brand_name }}",
+            "brand_url": "={{ $json.brand_url }}",
+            "change_type": "={{ $json.change_type }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "date",
+              "displayName": "date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brand_name",
+              "displayName": "brand_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brand_url",
+              "displayName": "brand_url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "change_type",
+              "displayName": "change_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1040,
+        512
+      ],
+      "id": "bda2fd7f-cc42-47d1-86dd-1f8e5b96d8c2",
+      "name": "Save Brand Changes"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Scrape Competitor Website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Weekly Summary": {
+      "main": [
+        [
+          {
+            "node": "Save Weekly Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Weekly Summary": {
+      "main": [
+        [
+          {
+            "node": "AI Competitive Intelligence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Competitor Website": {
+      "main": [
+        [
+          {
+            "node": "Extract Brand Directory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Brand Directory": {
+      "main": [
+        [
+          {
+            "node": "Retrieve Historical Brand Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retrieve Historical Brand Data": {
+      "main": [
+        [
+          {
+            "node": "Detect Assortment Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Assortment Changes": {
+      "main": [
+        [
+          {
+            "node": "Update Brand Database",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter Brand Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Brand Database": {
+      "main": [
+        [
+          {
+            "node": "Generate Weekly Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Competitive Intelligence": {
+      "main": [
+        [
+          {
+            "node": "Save AI Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Brand Changes": {
+      "main": [
+        [
+          {
+            "node": "Save Brand Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Brand Changes": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodeGroups": []
+}
